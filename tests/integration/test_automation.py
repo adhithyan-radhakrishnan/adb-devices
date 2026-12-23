@@ -41,7 +41,7 @@ def _png(width: int, height: int) -> bytes:
 @pytest.fixture
 def ui(fake_adb: FakeAdbClient, clock: FakeClock) -> UiAutomation:
     phone = fake_adb.phones[PIXEL]
-    phone.ui_dump = (FIXTURES / "sample_app_login.xml").read_text()
+    phone.ui_dump = (FIXTURES / "sample_app_login.xml").read_text(encoding="utf-8")
     phone.screencap = _png(1080, 2400)
     adapter = FakeAppAdapter(SAMPLE_PACKAGE, "dfsample://{route}")
     return UiAutomation(fake_adb, UiAutomatorInspector(fake_adb, clock), adapter)

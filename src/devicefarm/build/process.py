@@ -7,12 +7,11 @@ was not on main when this was written. Merge the two once it lands.
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import os
-import signal
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import cast
+
+from devicefarm.hostfs import kill_process_tree, spawn_options
 
 
 class ProcessTimeout(Exception):  # noqa: N818  # internal signal, converted to BuildTimeout
@@ -53,7 +52,7 @@ async def run_process(
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
-        start_new_session=True,
+        **spawn_options(),
     )
     stdout = cast(asyncio.StreamReader, proc.stdout)  # PIPE was requested above
     try:
@@ -64,7 +63,6 @@ async def run_process(
         raise ProcessTimeout(f"{argv[0]} exceeded {timeout_seconds}s") from err
     finally:
         if proc.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
+            await kill_process_tree(proc)
             await proc.wait()
     return ProcessResult(returncode=returncode, output=output)

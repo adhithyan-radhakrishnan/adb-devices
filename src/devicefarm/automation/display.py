@@ -23,6 +23,7 @@ from devicefarm.contracts.errors import AdbCommandFailed, AdbTimeout, DeviceFarm
 from devicefarm.contracts.ids import AdbSerial
 from devicefarm.contracts.models import DisplaySettings, DisplaySize
 from devicefarm.contracts.protocols import AdbClient
+from devicefarm.hostfs import Directory, current_owner, is_private, make_private, open_nofollow
 
 # Plausibility limits for what an agent may request; not read from a device.
 MAX_SIDE_PX: Final = 8192
@@ -31,7 +32,6 @@ MAX_DENSITY_DPI: Final = 800
 MAX_FONT_SCALE: Final = 3.0
 _MAX_JOURNAL_BYTES: Final = 64 * 1024
 _JOURNAL_SUFFIX: Final = ".json"
-_DIRECTORY_MODE: Final = 0o700
 
 
 class DisplayRestoreError(DeviceFarmError):
@@ -191,7 +191,7 @@ class DisplayGuard:
         if not self._secure_directory(create=False):
             return None
         try:
-            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            descriptor = open_nofollow(path, os.O_RDONLY)
         except FileNotFoundError:
             return None
         with os.fdopen(descriptor, "rb") as stream:
@@ -207,17 +207,14 @@ class DisplayGuard:
         self._secure_directory(create=True)
         staging = path.with_suffix(".tmp")
         staging.unlink(missing_ok=True)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        with os.fdopen(os.open(staging, flags, 0o600), "w", encoding="utf-8") as stream:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        with os.fdopen(open_nofollow(staging, flags), "w", encoding="utf-8") as stream:
             stream.write(journal.model_dump_json())
             stream.flush()
             os.fsync(stream.fileno())
         staging.replace(path)
-        directory = os.open(self._journal_dir, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        with Directory.at(self._journal_dir) as directory:
+            directory.fsync()
 
     def _secure_directory(self, create: bool) -> bool:
         """Return whether the journal directory exists, after checking it is ours alone.
@@ -228,7 +225,7 @@ class DisplayGuard:
         directory = self._journal_dir
         if create and not os.path.lexists(directory):
             directory.mkdir(parents=True, exist_ok=True)
-            directory.chmod(_DIRECTORY_MODE)
+            make_private(directory)
         try:
             status = directory.lstat()
         except FileNotFoundError:
@@ -238,7 +235,7 @@ class DisplayGuard:
                 f"display journal path {directory} is a symlink or not a directory; remove it",
                 {"journal_dir": str(directory)},
             )
-        if status.st_uid != os.getuid() or stat.S_IMODE(status.st_mode) != _DIRECTORY_MODE:
+        if not is_private(status, current_owner()):
             raise DisplayRestoreError(
                 f"display journal directory {directory} must be owned by the farm user with "
                 f"mode 0o700, found uid {status.st_uid} mode {oct(stat.S_IMODE(status.st_mode))}",

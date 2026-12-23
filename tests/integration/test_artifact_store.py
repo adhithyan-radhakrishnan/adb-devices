@@ -26,6 +26,7 @@ from devicefarm.contracts.protocols import ArtifactStore
 from devicefarm.contracts.states import ArtifactKind
 from devicefarm.db.connection import migrate, open_database
 from devicefarm.testing.fakes import FakeClock
+from tests.platform_skips import posix_only
 
 pytestmark = pytest.mark.integration
 
@@ -259,6 +260,7 @@ async def test_grown_file_is_refused_by_size(store: SqliteArtifactStore, root: P
         await store.get(record.id)
 
 
+@posix_only("FIFOs do not exist on Windows")
 async def test_non_regular_file_is_refused_without_blocking(
     store: SqliteArtifactStore, root: Path
 ) -> None:
@@ -270,6 +272,7 @@ async def test_non_regular_file_is_refused_without_blocking(
         await store.get(record.id)
 
 
+@posix_only("mode bits are not observable on Windows")
 async def test_root_and_files_are_private(store: SqliteArtifactStore, root: Path) -> None:
     record = await store.put(b"abc", _meta())
     assert stat.S_IMODE((await asyncio.to_thread(root.stat)).st_mode) == 0o700
@@ -353,6 +356,7 @@ async def test_directory_named_like_an_artifact_does_not_break_retention(
     assert (await store.purge_expired()).removed == []
 
 
+@posix_only("mode bits are not observable on Windows")
 async def test_group_accessible_existing_root_is_refused(
     db: aiosqlite.Connection, root: Path, clock: FakeClock
 ) -> None:
@@ -363,6 +367,7 @@ async def test_group_accessible_existing_root_is_refused(
     assert "0755" in err.value.message
 
 
+@posix_only("mode bits are not observable on Windows")
 async def test_root_made_group_accessible_later_is_refused(
     store: SqliteArtifactStore, root: Path
 ) -> None:

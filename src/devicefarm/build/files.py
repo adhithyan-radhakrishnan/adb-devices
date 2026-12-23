@@ -1,9 +1,9 @@
 """File operations on directories an untrusted build can write into.
 
 A build container controls everything under `/out`, so any entry there may be a symlink
-or hardlink aimed at a host file. Every read goes through a descriptor opened with
-`O_NOFOLLOW` and checked with `fstat`; nothing is ever opened by a path that a build
-could have swapped.
+or hardlink aimed at a host file. Every read goes through a descriptor opened without
+following links (see `devicefarm.hostfs`) and checked with `fstat`; nothing is ever opened
+by a path that a build could have swapped.
 """
 
 from __future__ import annotations
@@ -16,19 +16,21 @@ from pathlib import Path
 from typing import BinaryIO, Final
 
 from devicefarm.contracts.errors import BuildFailed
+from devicefarm.hostfs import Directory, open_nofollow
 
 MAX_APK_BYTES: Final = 1024 * 1024 * 1024
 # Matches the 4 MiB the runner keeps of a build's output, so a stored log is never larger.
 MAX_LOG_BYTES: Final = 4 * 1024 * 1024
 _CHUNK: Final = 1024 * 1024
-# O_NONBLOCK so opening a FIFO planted as a source file returns at once instead of
-# blocking a worker thread; fstat then rejects it as not a regular file.
-_READ_FLAGS: Final = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
 
-def _open_regular(path: Path, max_bytes: int, dir_fd: int | None = None) -> int:
+def _open_regular(path: Path, max_bytes: int, directory: Directory | None = None) -> int:
     try:
-        fd = os.open(path, _READ_FLAGS, dir_fd=dir_fd)
+        fd = (
+            open_nofollow(path, os.O_RDONLY)
+            if directory is None
+            else directory.open(path.name, os.O_RDONLY)
+        )
     except OSError as err:
         raise BuildFailed(
             f"cannot open {path} as a regular file (symlink, missing or unreadable)",
@@ -61,8 +63,8 @@ def copy_regular(
     """Copy a regular file into a new file, never following symlinks on either side.
 
     When `source_root` is given, `source` (which must be under it) is opened one path
-    component at a time with `O_NOFOLLOW`, so no directory along the way can be a
-    symlink either. A partly written `target` is removed on failure.
+    component at a time without following links, so no directory along the way
+    can be a symlink either. A partly written `target` is removed on failure.
 
     Returns:
         The hex SHA-256 of the bytes copied, so the checksum belongs to this exact read.
@@ -77,9 +79,7 @@ def copy_regular(
         else _open_beneath(source_root, source, max_bytes)
     )
     try:
-        out_fd = os.open(
-            target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600
-        )
+        out_fd = open_nofollow(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
     except OSError as err:
         os.close(fd)
         raise BuildFailed(
@@ -111,23 +111,21 @@ def _open_beneath(root: Path, path: Path, max_bytes: int) -> int:
     parts = path.relative_to(root).parts
     if not parts:
         raise BuildFailed(f"{path} does not name a file under {root}", {"path": str(path)})
-    dir_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    directory = Directory.at(root)
     try:
         for part in parts[:-1]:
             try:
-                next_fd = os.open(
-                    part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd
-                )
+                child = directory.child(part)
             except OSError as err:
                 raise BuildFailed(
                     f"{path} passes through a symlink or missing directory {part!r}",
                     {"path": str(path)},
                 ) from err
-            os.close(dir_fd)
-            dir_fd = next_fd
-        return _open_regular(Path(parts[-1]), max_bytes, dir_fd)
+            directory.close()
+            directory = child
+        return _open_regular(Path(parts[-1]), max_bytes, directory)
     finally:
-        os.close(dir_fd)
+        directory.close()
 
 
 def create_exclusive(path: Path, data: bytes) -> None:
@@ -137,9 +135,7 @@ def create_exclusive(path: Path, data: bytes) -> None:
         BuildFailed: `path` exists (including as a symlink).
     """
     try:
-        fd = os.open(
-            path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600
-        )
+        fd = open_nofollow(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
     except OSError as err:
         raise BuildFailed(f"cannot create {path}; remove it first", {"path": str(path)}) from err
     with os.fdopen(fd, "wb") as stream:

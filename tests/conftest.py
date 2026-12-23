@@ -30,16 +30,16 @@ SAMPLE_APK = Path("/srv/devicefarm/builds/b-1/app.apk")
 def load_phone(model: str) -> FakePhone:
     width, height, density = DISPLAYS[model]
     return FakePhone(
-        getprop=(ADB_FIXTURES / model / "getprop.txt").read_text(),
+        getprop=(ADB_FIXTURES / model / "getprop.txt").read_text(encoding="utf-8"),
         display=DisplaySettings(
             physical_size=DisplaySize(width=width, height=height),
             physical_density=density,
             font_scale=1.0,
         ),
         battery=BatteryStatus(level_percent=80, charging=True, temperature_c=29.5),
-        ui_dump=(ADB_FIXTURES / "ui_dump.xml").read_text(),
+        ui_dump=(ADB_FIXTURES / "ui_dump.xml").read_text(encoding="utf-8"),
         screencap=(ADB_FIXTURES / "screencap.png").read_bytes(),
-        logcat=(ADB_FIXTURES / "logcat.txt").read_text(),
+        logcat=(ADB_FIXTURES / "logcat.txt").read_text(encoding="utf-8"),
     )
 
 
@@ -51,7 +51,7 @@ def clock() -> FakeClock:
 @pytest.fixture
 def fake_adb() -> FakeAdbClient:
     return FakeAdbClient(
-        devices_l=(ADB_FIXTURES / "devices_l.txt").read_text(),
+        devices_l=(ADB_FIXTURES / "devices_l.txt").read_text(encoding="utf-8"),
         phones={SERIALS[m]: load_phone(m) for m in PHONE_MODELS},
         apk_packages={SAMPLE_APK: SAMPLE_PACKAGE},
     )

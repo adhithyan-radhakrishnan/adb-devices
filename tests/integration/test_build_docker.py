@@ -19,6 +19,7 @@ from devicefarm.build.docker import (
 )
 from devicefarm.contracts.errors import BuildFailed, BuildTimeout, ConfigInvalid
 from devicefarm.contracts.ids import BuildId
+from tests.platform_skips import posix_only
 
 pytestmark = pytest.mark.integration
 
@@ -154,6 +155,7 @@ async def test_timeout_raises_build_timeout_and_leaves_no_container(
     assert live_containers(tmp_path) == []
 
 
+@posix_only("FIFO handshake with the fake container; needs hardware on Windows")
 async def test_cancellation_leaves_no_container(
     tmp_path: Path, fake_docker: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

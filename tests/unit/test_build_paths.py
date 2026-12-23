@@ -1,10 +1,11 @@
-import os
 from pathlib import Path
 
 import pytest
 
 from devicefarm.build.paths import ensure_disjoint, require_private_root, resolve_within
 from devicefarm.contracts.errors import ConfigInvalid
+from devicefarm.hostfs import current_owner
+from tests.platform_skips import posix_only
 
 pytestmark = pytest.mark.unit
 
@@ -60,15 +61,16 @@ def test_disjoint_paths_pass(tmp_path: Path) -> None:
 
 def test_private_root_owned_by_caller_passes(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
-    require_private_root(tmp_path, os.geteuid())
+    require_private_root(tmp_path, current_owner())
 
 
 def test_root_owned_by_someone_else_is_rejected(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     with pytest.raises(ConfigInvalid):
-        require_private_root(tmp_path, os.geteuid() + 1)
+        require_private_root(tmp_path, current_owner() + 1)
 
 
+@posix_only("mode bits are not observable on Windows")
 def test_group_writable_ancestor_is_rejected(tmp_path: Path) -> None:
     parent = tmp_path / "parent"
     root = parent / "root"
@@ -76,16 +78,17 @@ def test_group_writable_ancestor_is_rejected(tmp_path: Path) -> None:
     root.chmod(0o700)
     parent.chmod(0o770)
     with pytest.raises(ConfigInvalid) as err:
-        require_private_root(root, os.geteuid())
+        require_private_root(root, current_owner())
     assert err.value.details["directory"] == str(parent)
 
 
+@posix_only("the sticky bit does not exist on Windows")
 def test_sticky_world_writable_root_itself_is_rejected(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()
     root.chmod(0o1777)
     with pytest.raises(ConfigInvalid) as err:
-        require_private_root(root, os.geteuid())
+        require_private_root(root, current_owner())
     assert err.value.details["directory"] == str(root)
 
 
@@ -95,4 +98,4 @@ def test_sticky_world_writable_ancestor_is_allowed(tmp_path: Path) -> None:
     root.mkdir(parents=True)
     root.chmod(0o700)
     parent.chmod(0o1777)
-    require_private_root(root, os.geteuid())
+    require_private_root(root, current_owner())

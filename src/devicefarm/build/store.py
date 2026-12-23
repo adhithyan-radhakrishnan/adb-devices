@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
 import stat
 from pathlib import Path
 
@@ -12,6 +11,7 @@ from devicefarm.build.paths import require_private_root, resolve_within, validat
 from devicefarm.contracts.errors import BuildFailed
 from devicefarm.contracts.ids import BuildId
 from devicefarm.contracts.models import BuildManifest, BuildOutput
+from devicefarm.hostfs import remove_tree
 
 _READ_ONLY_FILE = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
 _READ_ONLY_DIR = _READ_ONLY_FILE | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
@@ -72,10 +72,12 @@ class BuildStore:
         try:
             copied_sha256 = copy_regular(output.apk_path, apk, MAX_APK_BYTES)
             copy_regular(output.log_path, log, MAX_LOG_BYTES)
-            (target / "manifest.json").write_text(manifest.model_dump_json(indent=2))
+            (target / "manifest.json").write_text(
+                manifest.model_dump_json(indent=2), encoding="utf-8"
+            )
             _verify_checksum(copied_sha256, manifest)
         except BaseException:
-            shutil.rmtree(target)
+            remove_tree(target)
             raise
         for file in target.iterdir():
             file.chmod(_READ_ONLY_FILE)
@@ -91,7 +93,7 @@ class BuildStore:
         validate_build_id(build_id)
         path = self._root / build_id / "manifest.json"
         try:
-            text = await asyncio.to_thread(path.read_text)
+            text = await asyncio.to_thread(path.read_text, encoding="utf-8")
         except FileNotFoundError as err:
             raise BuildFailed(f"no stored build {build_id}", {"build_id": build_id}) from err
         return BuildManifest.model_validate_json(text)

@@ -21,7 +21,7 @@ NOW = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
 
 
 def _parse(name: str) -> UiNode:
-    return parse_ui_xml((FIXTURES / f"{name}.xml").read_text(), NOW).root
+    return parse_ui_xml((FIXTURES / f"{name}.xml").read_text(encoding="utf-8"), NOW).root
 
 
 def _walk(node: UiNode) -> list[UiNode]:
@@ -65,7 +65,7 @@ def test_hostile_text_is_stripped_and_capped() -> None:
 
 
 def test_capture_time_is_the_given_time() -> None:
-    xml = (FIXTURES / "maui_settings.xml").read_text()
+    xml = (FIXTURES / "maui_settings.xml").read_text(encoding="utf-8")
     assert parse_ui_xml(xml, NOW).captured_at == NOW
 
 

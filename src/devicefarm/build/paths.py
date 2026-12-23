@@ -9,6 +9,7 @@ from typing import Final
 
 from devicefarm.contracts.errors import ConfigInvalid
 from devicefarm.contracts.ids import BuildId
+from devicefarm.hostfs import writable_by_others
 
 _BUILD_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
@@ -87,9 +88,8 @@ def require_private_root(path: Path, owner_uid: int) -> None:
         )
     for directory in (resolved, *resolved.parents):
         info = directory.stat()
-        writable_by_others = info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
         exempt = directory != resolved and info.st_mode & stat.S_ISVTX
-        if writable_by_others and not exempt:
+        if writable_by_others(info) and not exempt:
             raise ConfigInvalid(
                 f"{directory} is group/other-writable; run chmod go-w on it",
                 {"path": str(resolved), "directory": str(directory)},

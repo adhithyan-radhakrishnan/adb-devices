@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -28,6 +27,7 @@ from devicefarm.contracts.models import BuildOutput, BuildRequest, CommitSha
 from devicefarm.contracts.protocols import BuildProvider
 from devicefarm.contracts.states import Framework, JobState
 from devicefarm.diagnostics.redaction import redact
+from devicefarm.hostfs import remove_tree
 from devicefarm.jobs.store import BuildSubmission, JobStore, QueuedBuild
 from devicefarm.security.auth import CALLER_NAME
 
@@ -66,12 +66,6 @@ class CallerJobLimitError(DeviceFarmError):
 # Detail keys that carry host paths; an error with any of them is stored without its text.
 _PATH_KEYS: Final = frozenset({"path", "resolved", "root", "output_dir", "worktree"})
 _PATH_ERROR_MESSAGE: Final = "the build was rejected because of a path or configuration problem"
-
-
-def _remove_build_dir(directory: Path) -> None:
-    # The store makes published builds read-only; the directory must be writable to unlink.
-    directory.chmod(0o700)
-    shutil.rmtree(directory)
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,7 +393,7 @@ class JobRunner:
             # Not recorded means the job was cancelled first (or recording failed): leave no
             # stored build behind for a job that did not succeed.
             if not recorded:
-                await asyncio.to_thread(_remove_build_dir, published.apk_path.parent)
+                await asyncio.to_thread(remove_tree, published.apk_path.parent)
 
     async def _publish(self, output: BuildOutput) -> BuildOutput:
         publishing = asyncio.ensure_future(self._build_store.publish(output))
@@ -410,7 +404,7 @@ class JobRunner:
             # stored can be removed.
             (stored,) = await asyncio.gather(publishing, return_exceptions=True)
             if isinstance(stored, BuildOutput):
-                await asyncio.to_thread(_remove_build_dir, stored.apk_path.parent)
+                await asyncio.to_thread(remove_tree, stored.apk_path.parent)
             raise
 
     @staticmethod

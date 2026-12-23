@@ -20,6 +20,8 @@ from devicefarm.contracts.errors import BuildFailed, BuildTimeout, ConfigInvalid
 from devicefarm.contracts.ids import BuildId
 from devicefarm.contracts.models import BuildRequest
 from devicefarm.contracts.states import Framework
+from devicefarm.hostfs import IS_WINDOWS
+from tests.platform_skips import posix_only
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("fake_docker")]
 
@@ -37,7 +39,7 @@ def settings_for(tmp_path: Path, docker: str | None = None, **overrides: object)
         "worktree_root": tmp_path / "worktrees",
         "output_root": tmp_path / "outputs",
         "log_root": tmp_path / "logs",
-        "docker_bin": docker or str(tmp_path / "bin" / "docker"),
+        "docker_bin": docker or str(tmp_path / "bin" / ("docker.cmd" if IS_WINDOWS else "docker")),
         "gradle_image": DIGEST,
         "container_user": "1000:1000",
         "limits": ContainerLimits(cpus=2, memory="4g", pids=256),
@@ -238,6 +240,7 @@ async def test_prebuilt_retry_after_failure_works_with_a_leftover_log(
     assert out.manifest.package_id == "com.example.sample"
 
 
+@posix_only("FIFOs do not exist on Windows")
 async def test_prebuilt_fifo_source_is_rejected_without_hanging(tmp_path: Path) -> None:
     request = request_for(tmp_path, project_file="pipe.apk")
     os.mkfifo(request.worktree / "pipe.apk")
@@ -411,6 +414,7 @@ def test_gradle_cache_inside_another_root_is_rejected(tmp_path: Path, where: str
         AndroidNativeProvider(replace(settings, gradle_cache_root=cache))
 
 
+@posix_only("mode bits are not observable on Windows")
 def test_gradle_cache_writable_by_others_is_rejected(tmp_path: Path) -> None:
     cache = tmp_path / "gradle-cache"
     cache.mkdir()
@@ -474,6 +478,7 @@ def test_broken_plugin_raises_config_invalid_naming_it(tmp_path: Path, loaded: o
     assert err.value.details["plugin"] == "weird"
 
 
+@posix_only("mode bits are not observable on Windows")
 @pytest.mark.parametrize("mode", [0o770, 0o707])
 def test_factory_rejects_roots_other_users_can_write(tmp_path: Path, mode: int) -> None:
     settings = settings_for(tmp_path)

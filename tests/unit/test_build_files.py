@@ -7,6 +7,7 @@ import pytest
 from devicefarm.build import files
 from devicefarm.build.files import copy_regular, read_regular, require_exact_files
 from devicefarm.contracts.errors import BuildFailed
+from tests.platform_skips import posix_only
 
 pytestmark = pytest.mark.unit
 
@@ -30,6 +31,7 @@ def test_copy_refuses_a_symlink_source(tmp_path: Path) -> None:
     assert not (tmp_path / "dst").exists()
 
 
+@posix_only("FIFOs do not exist on Windows")
 def test_copy_refuses_a_fifo_without_blocking(tmp_path: Path) -> None:
     os.mkfifo(tmp_path / "pipe")
     with pytest.raises(BuildFailed):

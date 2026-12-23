@@ -17,6 +17,7 @@ from devicefarm.contracts.models import BuildManifest, BuildOutput, BuildRequest
 from devicefarm.contracts.protocols import BuildProvider
 from devicefarm.contracts.states import Framework, JobState
 from devicefarm.db.connection import migrate, open_database
+from devicefarm.hostfs import current_owner
 from devicefarm.jobs.runner import (
     BuildJobRequest,
     CallerJobLimitError,
@@ -28,6 +29,7 @@ from devicefarm.jobs.runner import (
 from devicefarm.jobs.store import BuildIdTakenError, JobNotFoundError, JobStore
 from devicefarm.testing.fakes import FakeBuildProvider, FakeClock
 from tests.integration.test_build_providers import settings_for
+from tests.platform_skips import posix_only
 
 pytestmark = pytest.mark.integration
 
@@ -117,7 +119,7 @@ def make_runner(store: JobStore, tmp_path: Path) -> Factory:
         build_counter = itertools.count(1)
         return JobRunner(
             job_store or store,
-            build_store or BuildStore(tmp_path / "published" / "store", os.geteuid()),
+            build_store or BuildStore(tmp_path / "published" / "store", current_owner()),
             providers or {Framework.PREBUILT: fake_provider()},
             RunnerSettings(
                 workers=workers,
@@ -298,6 +300,7 @@ async def test_cancelling_a_running_job_cancels_its_build_and_frees_the_worker(
     assert (await store.get_job(first, "alice")).error_code is None
 
 
+@posix_only("FIFO handshake with the fake container; needs hardware on Windows")
 async def test_cancel_during_container_build_removes_the_container_and_frees_the_job(
     make_runner: Factory,
     store: JobStore,
@@ -488,7 +491,7 @@ class GatedBuildStore:
 async def test_cancel_during_publish_removes_what_publish_stored(
     make_runner: Factory, store: JobStore, tmp_path: Path
 ) -> None:
-    gated = GatedBuildStore(BuildStore(tmp_path / "published" / "store", os.geteuid()))
+    gated = GatedBuildStore(BuildStore(tmp_path / "published" / "store", current_owner()))
     runner = make_runner(build_store=gated)  # type: ignore[arg-type]  # duck-typed gate
     async with runner.running():
         job_id, build_id = await runner.submit_build(job_request(tmp_path), "alice")

@@ -14,6 +14,7 @@ from devicefarm.contracts.ids import AdbSerial
 from devicefarm.contracts.models import DisplaySize
 from devicefarm.testing.fakes import FakeAdbClient
 from tests.conftest import SERIALS, load_phone
+from tests.platform_skips import posix_only
 
 pytestmark = pytest.mark.integration
 
@@ -253,6 +254,7 @@ async def test_symlinked_journal_directory_is_refused(
     assert list(target.iterdir()) == []
 
 
+@posix_only("mode bits are not observable on Windows")
 async def test_journal_directory_with_loose_permissions_is_refused(
     fake_adb: FakeAdbClient, tmp_path: Path
 ) -> None:
@@ -264,6 +266,7 @@ async def test_journal_directory_with_loose_permissions_is_refused(
     assert (await fake_adb.display_settings(PIXEL)).override_size is None
 
 
+@posix_only("mode bits are not observable on Windows")
 async def test_restore_pending_refuses_an_unsafe_directory(
     fake_adb: FakeAdbClient, tmp_path: Path
 ) -> None:

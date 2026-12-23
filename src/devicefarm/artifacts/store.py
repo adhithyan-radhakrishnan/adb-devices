@@ -29,6 +29,7 @@ from devicefarm.contracts.ids import ArtifactId, BuildId, SessionId
 from devicefarm.contracts.models import ArtifactMeta, ArtifactRecord
 from devicefarm.contracts.protocols import Clock
 from devicefarm.contracts.states import ArtifactKind
+from devicefarm.hostfs import Directory, current_owner, is_private
 
 # Kinds absent from the mapping are kept until removed by hand.
 type RetentionPolicy = Mapping[ArtifactKind, timedelta]
@@ -103,7 +104,7 @@ class SqliteArtifactStore:
         resolved = root.resolve()
         _require_outside_worktree(resolved)
         resolved.mkdir(mode=_ROOT_MODE, parents=True, exist_ok=True)
-        _require_private(resolved, resolved.stat().st_mode)
+        _require_private(resolved, resolved.stat())
         self._conn = conn
         self._root = resolved
         self._clock = clock
@@ -270,8 +271,8 @@ class SqliteArtifactStore:
                 {"artifact_id": record.id},
             ) from err
 
-    def _open_root(self) -> int:
-        """Open the root as a directory descriptor after re-checking it is still safe."""
+    def _open_root(self) -> Directory:
+        """Open the root after re-checking it is still safe."""
         if self._root.resolve() != self._root:
             raise ArtifactRejectedError(
                 f"artifact root {self._root} is now a symlink or moved; refusing to use it",
@@ -279,29 +280,23 @@ class SqliteArtifactStore:
             )
         _require_outside_worktree(self._root)
         try:
-            dir_fd = os.open(self._root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            root = Directory.at(self._root)
         except OSError as err:
             raise ArtifactRejectedError(
-                f"artifact root {self._root} cannot be opened: {err.strerror}",
+                f"artifact root {self._root} cannot be opened: {err.strerror or err}",
                 {"root": str(self._root)},
             ) from err
         try:
-            _require_private(self._root, os.fstat(dir_fd).st_mode)
+            _require_private(self._root, root.fstat())
         except BaseException:
-            os.close(dir_fd)
+            root.close()
             raise
-        return dir_fd
+        return root
 
     def _write_new(self, name: str, content: bytes) -> None:
-        dir_fd = self._open_root()
-        try:
+        with self._open_root() as root:
             try:
-                fd = os.open(
-                    name,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                    _FILE_MODE,
-                    dir_fd=dir_fd,
-                )
+                fd = root.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _FILE_MODE)
             except FileExistsError as err:
                 raise ArtifactRejectedError(
                     f"a file named {name} already exists in the artifact root; "
@@ -314,26 +309,22 @@ class SqliteArtifactStore:
                     handle.flush()
                 os.fsync(fd)
             except BaseException:
-                os.unlink(name, dir_fd=dir_fd)
+                root.unlink(name)
                 raise
             finally:
                 os.close(fd)
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
+            root.fsync()
 
     def _read(self, name: str, size: int) -> bytes:
         _require_valid_name(name)
-        dir_fd = self._open_root()
-        try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
-        except OSError as err:
-            raise ArtifactIntegrityError(
-                f"artifact {name} is missing or is a symlink: {err.strerror}",
-                {"artifact_id": name},
-            ) from err
-        finally:
-            os.close(dir_fd)
+        with self._open_root() as root:
+            try:
+                fd = root.open(name, os.O_RDONLY)
+            except OSError as err:
+                raise ArtifactIntegrityError(
+                    f"artifact {name} is missing or is a symlink: {err.strerror or err}",
+                    {"artifact_id": name},
+                ) from err
         try:
             status = os.fstat(fd)
             if not stat.S_ISREG(status.st_mode) or status.st_size != size:
@@ -353,37 +344,27 @@ class SqliteArtifactStore:
 
     def _unlink(self, name: str) -> None:
         _require_valid_name(name)
-        dir_fd = self._open_root()
-        try:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(name, dir_fd=dir_fd)
-        finally:
-            os.close(dir_fd)
+        with self._open_root() as root, contextlib.suppress(FileNotFoundError):
+            root.unlink(name)
 
     def _remove_files(self, expired: set[ArtifactId], kept: set[str]) -> list[str]:
         """Unlink expired and row-less artifact files; return names that were skipped."""
-        dir_fd = self._open_root()
         skipped: list[str] = []
-        try:
+        with self._open_root() as root:
             orphans = {
-                name
-                for name in os.listdir(dir_fd)  # noqa: PTH208  # pathlib cannot list a dir_fd
-                if _ID_PATTERN.fullmatch(name) and name not in kept
+                name for name in root.listdir() if _ID_PATTERN.fullmatch(name) and name not in kept
             }
             for name in sorted(orphans | expired):
                 try:
-                    status = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-                    if not stat.S_ISREG(status.st_mode):
+                    if not stat.S_ISREG(root.stat(name).st_mode):
                         skipped.append(name)
                         continue
-                    os.unlink(name, dir_fd=dir_fd)
+                    root.unlink(name)
                 except FileNotFoundError:
                     continue
                 except OSError:
                     skipped.append(name)
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
+            root.fsync()
         return skipped
 
 
@@ -397,10 +378,11 @@ def _require_valid_name(name: str) -> None:
         )
 
 
-def _require_private(root: Path, mode: int) -> None:
-    if mode & 0o077:
+def _require_private(root: Path, info: os.stat_result) -> None:
+    if not is_private(info, current_owner()):
         raise ArtifactRejectedError(
-            f"artifact root {root} has mode {stat.S_IMODE(mode):04o}; it must not be "
+            f"artifact root {root} has uid {info.st_uid} and mode "
+            f"{stat.S_IMODE(info.st_mode):04o}; it must belong to the farm user and not be "
             "accessible to group or others (chmod 700)",
             {"root": str(root)},
         )

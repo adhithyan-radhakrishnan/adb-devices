@@ -28,6 +28,7 @@ from devicefarm.contracts.models import BuildOutput, BuildRequest
 from devicefarm.contracts.states import Framework
 from devicefarm.db.connection import migrate, open_database
 from devicefarm.discovery.registry import DeviceRegistry
+from devicefarm.hostfs import current_owner
 from devicefarm.jobs.runner import JobRunner, RunnerSettings
 from devicefarm.jobs.store import JobStore
 from devicefarm.mcp.cleanup import clear_app_state_hook, restore_display_hook
@@ -201,7 +202,7 @@ def farm_root(tmp_path: Path) -> Path:
 async def mcp_farm(farm_root: Path, clock: FakeClock) -> AsyncIterator[McpFarm]:
     root = farm_root
     fake_adb = FakeAdbClient(
-        devices_l=(ADB_FIXTURES / "devices_l.txt").read_text(),
+        devices_l=(ADB_FIXTURES / "devices_l.txt").read_text(encoding="utf-8"),
         phones={SERIALS[model]: load_phone(model) for model in PHONE_MODELS},
         apk_packages={
             root / "store" / "builds" / f"build-{n}" / "app.apk": (
@@ -216,7 +217,9 @@ async def mcp_farm(farm_root: Path, clock: FakeClock) -> AsyncIterator[McpFarm]:
     await _seed_devices(lease_conn)
     for name in ("outputs", "store", "journal"):
         (root / name).mkdir(mode=0o700)
-    fake_adb.phones[PIXEL].ui_dump = (AUTOMATION_FIXTURES / "sample_app_login.xml").read_text()
+    fake_adb.phones[PIXEL].ui_dump = (AUTOMATION_FIXTURES / "sample_app_login.xml").read_text(
+        encoding="utf-8"
+    )
     fake_adb.phones[PIXEL].screencap = screen_png()
     session_counter = itertools.count(1)
     job_counter = itertools.count(1)
@@ -230,7 +233,7 @@ async def mcp_farm(farm_root: Path, clock: FakeClock) -> AsyncIterator[McpFarm]:
     held = HangingBuildProvider(Framework.ANDROID_NATIVE, SECOND_PACKAGE)
     runner = JobRunner(
         jobs,
-        BuildStore(root / "store" / "builds", os.geteuid()),
+        BuildStore(root / "store" / "builds", current_owner()),
         {
             Framework.PREBUILT: FakeBuildProvider(Framework.PREBUILT, SAMPLE_PACKAGE, b"PK", {}),
             Framework.ANDROID_NATIVE: held,

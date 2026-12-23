@@ -9,7 +9,9 @@ from devicefarm.diagnostics.redaction import REDACTED, redact
 
 pytestmark = pytest.mark.unit
 
-SEEDED = (Path(__file__).parents[1] / "fixtures" / "diagnostics" / "seeded_secrets.txt").read_text()
+SEEDED = (Path(__file__).parents[1] / "fixtures" / "diagnostics" / "seeded_secrets.txt").read_text(
+    encoding="utf-8"
+)
 SECRETS = [
     "SYNTHETICtoken0123456789abcdef",
     "SYNTH-access-0001",

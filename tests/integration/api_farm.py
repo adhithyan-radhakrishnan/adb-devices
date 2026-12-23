@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import itertools
-import os
 from collections.abc import AsyncIterator
 from datetime import timedelta
 from pathlib import Path
@@ -22,6 +21,7 @@ from devicefarm.contracts.protocols import BuildProvider
 from devicefarm.contracts.states import Framework
 from devicefarm.db.connection import migrate, open_database
 from devicefarm.discovery.registry import DeviceRegistry
+from devicefarm.hostfs import current_owner
 from devicefarm.jobs.runner import JobRunner, RunnerSettings
 from devicefarm.jobs.store import JobStore
 from devicefarm.scheduling.service import LeaseService, SchedulerSettings
@@ -102,7 +102,7 @@ async def farm(
     jobs = JobStore(job_conn, clock)
     runner = JobRunner(
         jobs,
-        BuildStore(tmp_path / "store" / "builds", os.geteuid()),
+        BuildStore(tmp_path / "store" / "builds", current_owner()),
         {Framework.PREBUILT: build_provider},
         RunnerSettings(
             workers=1,

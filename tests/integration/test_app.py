@@ -21,6 +21,7 @@ from devicefarm.contracts.errors import ConfigInvalid
 from devicefarm.contracts.ids import BuildId, JobId
 from devicefarm.contracts.states import DeviceStatus, Framework
 from devicefarm.db.connection import migrate, open_database
+from devicefarm.hostfs import current_owner
 from devicefarm.jobs.runner import (
     BuildJobRequest,
     JobRunner,
@@ -32,6 +33,7 @@ from devicefarm.scheduling.service import LeaseRequest
 from devicefarm.testing.fakes import FakeAdbClient, FakeBuildProvider, FakeClock
 from tests.conftest import SERIALS
 from tests.integration.api_farm import ALICE, BOB, SHA
+from tests.platform_skips import posix_only
 
 pytestmark = pytest.mark.integration
 
@@ -238,7 +240,7 @@ async def queue_while_stopped(cfg: ServerConfig, clock: FakeClock, owner: str) -
         worktree.mkdir(exist_ok=True)
         runner = JobRunner(
             JobStore(conn, clock),
-            BuildStore(cfg.data_dir / "builds", os.geteuid()),
+            BuildStore(cfg.data_dir / "builds", current_owner()),
             {
                 Framework.PREBUILT: FakeBuildProvider(
                     Framework.PREBUILT, "org.example.app", b"PK", {}
@@ -322,6 +324,7 @@ async def test_data_dir_inside_a_worktree_is_refused_and_nothing_is_created(
     assert not (tmp_path / "state").exists()
 
 
+@posix_only("mode bits are not observable on Windows")
 async def test_existing_data_dir_open_to_group_or_others_is_refused(
     tmp_path: Path, clock: FakeClock, fake_adb: FakeAdbClient
 ) -> None:
@@ -334,6 +337,7 @@ async def test_existing_data_dir_open_to_group_or_others_is_refused(
     assert not (cfg.data_dir / "devicefarm.db").exists()
 
 
+@posix_only("umask and mode bits do not exist on Windows")
 async def test_database_files_are_private_even_under_a_permissive_umask(
     tmp_path: Path, clock: FakeClock, fake_adb: FakeAdbClient
 ) -> None:
@@ -366,6 +370,7 @@ async def test_symlinked_outputs_directory_is_refused(
         await start_and_stop(app)
 
 
+@posix_only("mode bits are not observable on Windows")
 async def test_outputs_directory_writable_by_others_is_refused(
     tmp_path: Path, clock: FakeClock, fake_adb: FakeAdbClient
 ) -> None:
@@ -426,6 +431,7 @@ async def test_dangling_symlink_in_place_of_the_database_is_refused(
 
 
 @pytest.mark.parametrize("suffix", ["", "-wal", "-shm"])
+@posix_only("mode bits are not observable on Windows")
 async def test_existing_database_file_open_to_others_is_refused(
     suffix: str, tmp_path: Path, clock: FakeClock, fake_adb: FakeAdbClient
 ) -> None:
@@ -452,6 +458,7 @@ async def test_artifact_store_has_its_own_connection(
         assert services.sessions_conn is not store_conn
 
 
+@posix_only("Windows reports uid 0 for every file")
 async def test_data_dir_owned_by_another_user_is_refused(
     tmp_path: Path, clock: FakeClock, fake_adb: FakeAdbClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -482,6 +489,7 @@ async def test_corrupt_database_fails_startup_and_leaves_no_thread(
     assert not [t for t in leaked if t.is_alive()]
 
 
+@posix_only("FIFOs do not exist on Windows")
 async def test_fifo_in_place_of_the_database_is_refused_without_blocking(
     tmp_path: Path, clock: FakeClock, fake_adb: FakeAdbClient
 ) -> None:
@@ -493,12 +501,13 @@ async def test_fifo_in_place_of_the_database_is_refused_without_blocking(
         await start_and_stop(app)
 
 
+@posix_only("Windows reports uid 0 for every file")
 def test_database_file_owned_by_another_user_is_refused(tmp_path: Path) -> None:
     database = tmp_path / "devicefarm.db"
     database.write_bytes(b"")
     database.chmod(0o600)
     with pytest.raises(ConfigInvalid, match="owned by uid"):
-        _require_private_database_files(database, os.geteuid() + 1)
+        _require_private_database_files(database, current_owner() + 1)
 
 
 async def test_lifespan_populates_the_registry_without_any_request(

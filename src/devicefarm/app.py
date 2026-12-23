@@ -12,6 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Final
 
+import structlog
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.routing import Mount
@@ -27,6 +28,7 @@ from devicefarm.contracts.ids import BuildId, JobId, SessionId
 from devicefarm.db.connection import migrate, open_database
 from devicefarm.discovery.registry import DeviceRegistry
 from devicefarm.discovery.service import DiscoveryService
+from devicefarm.hostfs import IS_WINDOWS, current_owner, is_private, open_nofollow
 from devicefarm.jobs.runner import JobRunner, RunnerSettings
 from devicefarm.jobs.store import JobStore
 from devicefarm.mcp.cleanup import clear_app_state_hook, restore_display_hook
@@ -45,6 +47,8 @@ if TYPE_CHECKING:
     from devicefarm.contracts.states import Framework
 
 _DATABASE_FILE: Final = "devicefarm.db"
+
+_log = structlog.get_logger()
 
 
 class ServerConfig(BaseModel):
@@ -127,7 +131,7 @@ def create_app(
         providers,
         BearerAuthenticator(tokens),
         frozenset(tokens),
-        os.geteuid(),
+        current_owner(),
     )
 
     @asynccontextmanager
@@ -269,8 +273,14 @@ def prepare_data_dir(configured: Path, euid: int) -> Path:
             {"path": str(data_dir), "worktree": str(worktree)},
         )
     data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if IS_WINDOWS:
+        _log.warning(
+            "private_mode_checks_skipped",
+            data_dir=str(data_dir),
+            why="windows has no owner or mode bits; the directory ACL is not checked",
+        )
     info = data_dir.stat()
-    if info.st_uid != euid or info.st_mode & 0o077:
+    if not is_private(info, euid):
         raise ConfigInvalid(
             f"data_dir {data_dir} must be owned by uid {euid} with mode 0700 "
             f"(it is uid {info.st_uid}, mode {stat.S_IMODE(info.st_mode):04o}); "
@@ -286,7 +296,7 @@ def _require_private_database_files(path: Path, euid: int) -> None:
             info = candidate.lstat()
         except FileNotFoundError:
             continue
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != euid or info.st_mode & 0o077:
+        if not stat.S_ISREG(info.st_mode) or not is_private(info, euid):
             raise ConfigInvalid(
                 f"{candidate} must be a regular file owned by uid {euid} with mode 0600 "
                 f"(it is uid {info.st_uid}, mode {stat.S_IMODE(info.st_mode):04o}); "
@@ -297,10 +307,9 @@ def _require_private_database_files(path: Path, euid: int) -> None:
 
 async def _open(stack: AsyncExitStack, path: Path, euid: int) -> aiosqlite.Connection:
     _require_private_database_files(path, euid)
-    flags = os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     try:
         # SQLite gives the -wal and -shm files the main file's mode, so create it 0600 first.
-        os.close(os.open(path, flags, 0o600))
+        os.close(open_nofollow(path, os.O_CREAT | os.O_WRONLY))
     except OSError as err:
         raise ConfigInvalid(
             f"cannot create the database {path}: {err.strerror}; remove it if it is a symlink",

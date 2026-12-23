@@ -130,7 +130,7 @@ async def test_install_launch_clear_uninstall_lifecycle(fake_adb: FakeAdbClient)
 async def test_installing_an_unknown_apk_fails(fake_adb: FakeAdbClient) -> None:
     with pytest.raises(AdbCommandFailed) as caught:
         await fake_adb.install(PIXEL, Path("/tmp/other.apk"))  # noqa: S108
-    assert caught.value.details["apk"] == "/tmp/other.apk"  # noqa: S108
+    assert caught.value.details["apk"] == str(Path("/tmp/other.apk"))  # noqa: S108
     assert fake_adb.phones[PIXEL].installed_packages == set()
 
 

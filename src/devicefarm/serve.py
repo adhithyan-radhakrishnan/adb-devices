@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ipaddress
-import os
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, cast
 
@@ -23,6 +22,7 @@ from devicefarm.farm import (
     mcp_services,
     resolve_tokens,
 )
+from devicefarm.hostfs import current_owner
 from devicefarm.mcp.server import create_mcp_server, restore_display_on_start
 
 if TYPE_CHECKING:
@@ -110,7 +110,7 @@ async def open_http_app(
     tokens = resolve_tokens(settings, environ)
     config = ServerConfig(tokens=tokens, data_dir=settings.data_dir)
     adapter = AndroidNativeAdapter.from_repo_config(await load_repo_config(settings.repo_config))
-    euid = os.geteuid()
+    euid = current_owner()
     providers = build_providers(settings, prepare_data_dir(config.data_dir, euid), euid)
 
     @asynccontextmanager

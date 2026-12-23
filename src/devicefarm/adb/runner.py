@@ -7,9 +7,6 @@ accepts a shell string or an arbitrary adb subcommand.
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import os
-import signal
 from asyncio.subprocess import PIPE
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -22,6 +19,7 @@ import structlog
 from devicefarm.adb.parsers import ADB_SERIAL, sanitize_text
 from devicefarm.contracts.errors import AdbCommandFailed, AdbTimeout
 from devicefarm.contracts.ids import AdbSerial
+from devicefarm.hostfs import kill_process_tree, spawn_options
 
 _log = structlog.get_logger()
 
@@ -36,6 +34,11 @@ _ENV_ALLOWED: Final = frozenset(
     {
         "PATH",
         "HOME",
+        "USERPROFILE",
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "LOCALAPPDATA",
         "ANDROID_ADB_SERVER_PORT",
         "ANDROID_ADB_SERVER_ADDRESS",
         "ANDROID_HOME",
@@ -127,7 +130,7 @@ class SubprocessRunner:
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=PIPE,
                 stderr=PIPE,
-                start_new_session=True,
+                **spawn_options(),
                 env=self._env,
             )
         except OSError as err:
@@ -222,8 +225,7 @@ async def _kill_group(process: asyncio.subprocess.Process) -> None:
     """
     try:
         if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):  # group already gone
-                os.killpg(process.pid, signal.SIGKILL)
+            await kill_process_tree(process)
             try:
                 async with asyncio.timeout(REAP_TIMEOUT_SECONDS):
                     async with asyncio.TaskGroup() as group:

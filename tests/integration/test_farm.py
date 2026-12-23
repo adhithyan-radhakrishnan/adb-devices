@@ -53,15 +53,15 @@ def _settings(root: Path) -> FarmSettings:
     (root / "devicefarm.yaml").write_text(REPO_YAML)
     (root / "farm.toml").write_text(
         f"""
-data_dir = "{root / "farm"}"
+data_dir = "{(root / "farm").as_posix()}"
 caller = "claude-code"
-repo_config = "{root / "devicefarm.yaml"}"
+repo_config = "{(root / "devicefarm.yaml").as_posix()}"
 
 [tokens]
 claude-code = "env:DF_TOKEN"
 
 [build]
-worktree_root = "{worktrees}"
+worktree_root = "{worktrees.as_posix()}"
 gradle_image = "registry.example/gradle@sha256:{"a" * 64}"
 """
     )

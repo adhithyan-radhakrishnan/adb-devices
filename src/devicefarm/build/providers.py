@@ -9,7 +9,6 @@ a stale host log for the same ID is replaced.
 from __future__ import annotations
 
 import asyncio
-import os
 import re
 import shutil
 from dataclasses import dataclass, replace
@@ -43,6 +42,7 @@ from devicefarm.build.paths import (
 from devicefarm.contracts.errors import BuildFailed, BuildTimeout, ConfigInvalid
 from devicefarm.contracts.models import BuildManifest, BuildOutput, BuildRequest
 from devicefarm.contracts.states import Framework
+from devicefarm.hostfs import current_owner
 
 APK_NAME = "app.apk"
 TOOLCHAIN_NAME = "toolchain.txt"
@@ -95,7 +95,7 @@ def _prepare(settings: BuildSettings) -> BuildSettings:
         output_root=settings.output_root.resolve(),
         log_root=settings.log_root.resolve(),
     )
-    uid = os.geteuid()
+    uid = current_owner()
     for root in (resolved.worktree_root, resolved.output_root, resolved.log_root):
         require_private_root(root, uid)
     ensure_disjoint(resolved.output_root, resolved.log_root)

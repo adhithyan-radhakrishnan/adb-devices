@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from devicefarm.build.process import ProcessTimeout, run_process
+from tests.platform_skips import posix_only
 
 pytestmark = pytest.mark.integration
 
@@ -56,6 +57,7 @@ async def read_until_every_writer_exits(fd: int) -> bytes:
         loop.remove_reader(fd)
 
 
+@posix_only("FIFO handshake; the Windows tree kill is tested in test_hostfs")
 async def test_timeout_kills_grandchildren_too(tmp_path: Path) -> None:
     fifo = tmp_path / "grandchild.fifo"
     os.mkfifo(fifo)

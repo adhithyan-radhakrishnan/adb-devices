@@ -11,6 +11,8 @@ import pytest
 from devicefarm.adb.runner import AdbCommand, AdbOperation, SubprocessRunner
 from devicefarm.contracts.errors import AdbCommandFailed, AdbTimeout
 from devicefarm.contracts.ids import AdbSerial
+from devicefarm.hostfs import IS_WINDOWS
+from tests.platform_skips import posix_only
 
 pytestmark = pytest.mark.integration
 
@@ -48,6 +50,8 @@ async def dies_soon(pid: int) -> bool:
 
 
 def script(tmp_path: Path, body: str) -> Path:
+    if IS_WINDOWS:
+        pytest.skip("the fake adb is a /bin/sh script; process-tree kill is covered in test_hostfs")
     path = tmp_path / "fake-adb"
     path.write_text("#!/bin/sh\n" + body)
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
@@ -89,6 +93,7 @@ async def test_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
     assert await dies_soon(int(pid_file.read_text()))
 
 
+@posix_only("FIFO handshake; the Windows tree kill is tested in test_hostfs")
 async def test_cancellation_kills_the_process_group(tmp_path: Path) -> None:
     fifo = tmp_path / "child.pid"
     os.mkfifo(fifo)
@@ -254,6 +259,7 @@ async def test_runner_environment_is_an_explicit_allowlist(tmp_path: Path) -> No
     } <= names
 
 
+@posix_only("patches os.killpg, which Windows lacks")
 async def test_a_vanished_process_group_does_not_mask_the_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

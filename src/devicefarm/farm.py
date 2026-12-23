@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import tomllib
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
@@ -31,6 +30,7 @@ from devicefarm.build.providers import BuildSettings
 from devicefarm.clock import SystemClock
 from devicefarm.config import load_repo_config
 from devicefarm.contracts.errors import ConfigInvalid
+from devicefarm.hostfs import IS_WINDOWS, current_owner
 from devicefarm.mcp.server import restore_display_on_start, serve_stdio
 from devicefarm.mcp.services import McpServices, ResetMode
 from devicefarm.security.auth import BearerAuthenticator
@@ -167,12 +167,38 @@ def build_providers(
     )
 
 
+def adb_environment(environ: Mapping[str, str]) -> dict[str, str]:
+    """The variables adb needs from the farm's environment, and no others.
+
+    adb finds its keys under the home directory. On Windows it also needs `SYSTEMROOT`
+    for Winsock and a temp directory for its log; which variables `adb.exe` really reads
+    is unverified (needs hardware).
+
+    Raises:
+        ConfigInvalid: A variable adb cannot start without is unset.
+    """
+    required = ("SYSTEMROOT", "USERPROFILE") if IS_WINDOWS else ("HOME",)
+    optional = ("TEMP", "TMP", "LOCALAPPDATA") if IS_WINDOWS else ()
+    missing = [name for name in required if name not in environ]
+    if missing:
+        raise ConfigInvalid(
+            f"{', '.join(missing)} must be set in the environment the server starts with; "
+            "adb cannot start without it",
+            {"variables": ", ".join(missing)},
+        )
+    return {
+        "PATH": environ.get("PATH", ""),
+        **{name: environ[name] for name in required},
+        **{name: environ[name] for name in optional if name in environ},
+    }
+
+
 def adb_client(
     settings: FarmSettings, environ: Mapping[str, str], adb_path: Path
 ) -> SubprocessAdbClient:
     """The ADB client for a farm process; it installs only from `builds_root`."""
     return SubprocessAdbClient(
-        SubprocessRunner(adb_path, {"PATH": environ.get("PATH", ""), "HOME": environ["HOME"]}),
+        SubprocessRunner(adb_path, adb_environment(environ)),
         builds_root(settings.data_dir),
     )
 
@@ -218,7 +244,7 @@ async def open_mcp(
     tokens = resolve_tokens(settings, environ)
     config = ServerConfig(tokens=tokens, data_dir=settings.data_dir)
     adapter = AndroidNativeAdapter.from_repo_config(await load_repo_config(settings.repo_config))
-    euid = os.geteuid()
+    euid = current_owner()
     data_dir = prepare_data_dir(config.data_dir, euid)
     providers = build_providers(settings, data_dir, euid)
     wiring = Wiring(
