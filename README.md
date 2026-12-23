@@ -11,6 +11,10 @@ and in-process workers for builds and jobs. No Redis, no Celery, no cluster to b
 The build plan lives in [docs/PLAN.md](docs/PLAN.md). Every agent working here follows
 [CLAUDE.md](CLAUDE.md), which is mirrored to `AGENTS.md`.
 
+Runs on Linux, macOS and native Windows. On Windows the owner and `0700` checks cannot
+run, so keep `data_dir` under your user profile; see
+[docs/reports/native-windows.md](docs/reports/native-windows.md).
+
 ## What you can do with it
 
 Reserve a phone, either by picking a device ID or by letting the scheduler match your
