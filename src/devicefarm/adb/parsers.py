@@ -21,8 +21,9 @@ ADB_SERIAL: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}$")
 _ECHO_CHARS: Final = 40
 _REJECTED_CHARS: Final = 80
 _PROP_LINE: Final = re.compile(r"^\[([^\]]+)\]: \[(.*)\]$")
-_SIZE: Final = re.compile(r"^(Physical|Override) size: (\d+)x(\d+)$", re.MULTILINE)
-_DENSITY: Final = re.compile(r"^(Physical|Override) density: (\d+)$", re.MULTILINE)
+# `\r?` because adb on a Windows host ends shell lines with CRLF; `$` matches only before `\n`.
+_SIZE: Final = re.compile(r"^(Physical|Override) size: (\d+)x(\d+)\r?$", re.MULTILINE)
+_DENSITY: Final = re.compile(r"^(Physical|Override) density: (\d+)\r?$", re.MULTILINE)
 _BATTERY_FIELD: Final = re.compile(r"^\s*(level|status|temperature): (-?\d+)\s*$", re.MULTILINE)
 # android.os.BatteryManager.BATTERY_STATUS_CHARGING
 _STATUS_CHARGING: Final = 2

@@ -1,0 +1,11 @@
+# Operator file for `devicefarm mcp --config farm.toml`. No token here, only an env: reference.
+data_dir = "C:/Users/adhithyan.r/.devicefarm"
+caller = "claude-code"
+repo_config = "C:/Users/adhithyan.r/Documents/adb-devices/devicefarm.yaml"
+
+[tokens]
+claude-code = "env:DF_TOKEN_CLAUDE_CODE"
+
+[build]
+worktree_root = "C:/Users/adhithyan.r/.devicefarm-worktrees"
+gradle_image = "localhost:5000/df-gradle@sha256:8108e014bfef3c916359b4de9a63f91167b817185334a65cb08cacea57ecad1c"

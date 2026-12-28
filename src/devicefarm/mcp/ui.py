@@ -15,7 +15,6 @@ from devicefarm.contracts.states import ArtifactKind
 from devicefarm.mcp.errors import (
     HierarchyTooLargeError,
     QuotaExceededError,
-    ScreenshotTooLargeError,
     WaitTimedOutError,
     invalid_arguments,
 )
@@ -31,8 +30,9 @@ DEFAULT_INSPECT_NODES: Final = 200
 # Characters, not nodes: a node's text and description are each capped but can still add up.
 MAX_INSPECT_CHARS: Final = 100_000
 MAX_WAIT_ATTEMPTS: Final = 10
-# A client has to hold the image in context; larger captures can still be taken with crop_to.
-MAX_INLINE_IMAGE_BYTES: Final = 1_000_000
+# The Claude CLI reads one JSON message of at most 1 MiB, and base64 adds a third: a larger inline
+# image ends the agent's whole run. Bigger captures stay available as artifacts.
+MAX_INLINE_IMAGE_BYTES: Final = 700_000
 MAX_SCREENSHOTS_PER_SESSION: Final = 50
 MAX_SCREENSHOT_BYTES_PER_SESSION: Final = 64_000_000
 MAX_ROUTE_CHARS: Final = 200
@@ -75,12 +75,6 @@ def register_ui_tools(server: MCPServer[None], services: McpServices, gate: Sess
                 {"session_id": session.session_id, "limit": MAX_SCREENSHOTS_PER_SESSION},
             )
         png = await services.automation.screenshot(session.serial, crop_to)
-        if len(png) > MAX_INLINE_IMAGE_BYTES:
-            raise ScreenshotTooLargeError(
-                f"the screenshot is {len(png)} bytes, over the {MAX_INLINE_IMAGE_BYTES} limit; "
-                "call again with crop_to for one element",
-                {"session_id": session.session_id, "bytes": len(png)},
-            )
         if usage.total_bytes + len(png) > MAX_SCREENSHOT_BYTES_PER_SESSION:
             raise QuotaExceededError(
                 f"session {session.session_id} would exceed its screenshot storage; "
@@ -100,15 +94,17 @@ def register_ui_tools(server: MCPServer[None], services: McpServices, gate: Sess
         )
         usage.count += 1
         usage.total_bytes += len(png)
+        is_inline = len(png) <= MAX_INLINE_IMAGE_BYTES
         summary = ScreenshotResult(
-            artifact_id=record.id, build_id=app.build_id, size_bytes=record.size_bytes
+            artifact_id=record.id,
+            build_id=app.build_id,
+            size_bytes=record.size_bytes,
+            inline=is_inline,
         )
-        return CallToolResult(
-            content=[
-                Image(data=png, format="png").to_image_content(),
-                TextContent(text=summary.model_dump_json()),
-            ]
-        )
+        text = TextContent(text=summary.model_dump_json())
+        if not is_inline:
+            return CallToolResult(content=[text])
+        return CallToolResult(content=[Image(data=png, format="png").to_image_content(), text])
 
     @server.tool(name="ui.inspect")
     async def ui_inspect(

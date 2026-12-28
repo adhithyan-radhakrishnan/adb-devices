@@ -9,6 +9,7 @@ element is not a safe boundary by itself. Arguments that the host tool itself co
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import shlex
 from datetime import UTC, datetime
@@ -25,7 +26,7 @@ from devicefarm.adb.parsers import (
     sanitize_text,
 )
 from devicefarm.adb.runner import AdbCommand, AdbOperation, CommandRunner
-from devicefarm.contracts.errors import AdbCommandFailed
+from devicefarm.contracts.errors import AdbCommandFailed, AdbParseError
 from devicefarm.contracts.ids import AdbSerial
 from devicefarm.contracts.models import (
     AdbAddress,
@@ -41,6 +42,8 @@ _PACKAGE_ID: Final[TypeAdapter[str]] = TypeAdapter(PackageId)
 _APP_URI: Final[TypeAdapter[str]] = TypeAdapter(AppUri)
 _QUICK_SECONDS: Final = 15.0
 _SLOW_SECONDS: Final = 120.0
+_DUMP_ATTEMPTS: Final = 3
+_DUMP_RETRY_SECONDS: Final = 0.5
 # Generous but still bounded: a Samsung M32's buffer measured ~33 MB on hardware. The cap
 # exists so a runaway log cannot exhaust the host, not to limit a normal read.
 _LOGCAT_MAX_BYTES: Final = 256 * 1024 * 1024
@@ -156,8 +159,14 @@ class SubprocessAdbClient:
         as an option.
         """
         checked = await asyncio.to_thread(self._checked_apk, apk, serial)
+        # -g grants runtime permissions at install: the farm never taps a system popup.
         await self._host(
-            AdbOperation.INSTALL, "-r", str(checked), serial=serial, timeout_seconds=_SLOW_SECONDS
+            AdbOperation.INSTALL,
+            "-r",
+            "-g",
+            str(checked),
+            serial=serial,
+            timeout_seconds=_SLOW_SECONDS,
         )
 
     def _checked_apk(self, apk: Path, serial: AdbSerial) -> Path:
@@ -187,7 +196,13 @@ class SubprocessAdbClient:
         await self._shell(serial, "pm", "clear", _package(package_id))
 
     async def launch(self, serial: AdbSerial, package_id: PackageId) -> None:
-        """Start a package's launcher activity."""
+        """Start a package's launcher activity, with notifications already allowed."""
+        # A cleared app has lost its grants, and the farm never taps a system popup. Apps that
+        # do not ask for the permission (or phones below Android 13) refuse the grant: ignore it.
+        with contextlib.suppress(AdbCommandFailed):
+            await self._shell(
+                serial, "pm", "grant", _package(package_id), "android.permission.POST_NOTIFICATIONS"
+            )
         await self._shell(
             serial,
             "monkey",
@@ -224,7 +239,22 @@ class SubprocessAdbClient:
         return await self._runner.run(command)
 
     async def dump_ui(self, serial: AdbSerial) -> str:
-        """Return the `uiautomator dump` XML."""
+        """Return the `uiautomator dump` XML.
+
+        uiautomator sometimes answers "null root node" while the app changes screens. That
+        passes within a second, so a few tries are made before the failure is reported.
+
+        Raises:
+            AdbParseError: Every attempt came back without a hierarchy.
+        """
+        for _ in range(_DUMP_ATTEMPTS - 1):
+            out = await self._host(
+                AdbOperation.EXEC_OUT, "uiautomator", "dump", "/dev/tty", serial=serial
+            )
+            try:
+                return extract_ui_xml(out)
+            except AdbParseError:
+                await asyncio.sleep(_DUMP_RETRY_SECONDS)
         out = await self._host(
             AdbOperation.EXEC_OUT, "uiautomator", "dump", "/dev/tty", serial=serial
         )

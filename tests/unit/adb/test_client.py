@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr, ValidationError
 
+from devicefarm.adb import client as adb_client
 from devicefarm.adb.client import SubprocessAdbClient
 from devicefarm.adb.runner import DEFAULT_MAX_STDOUT_BYTES, AdbCommand
 from devicefarm.contracts.errors import AdbCommandFailed, AdbParseError
@@ -167,10 +168,6 @@ async def test_valid_uri_with_shell_metacharacters_is_quoted_as_one_word() -> No
     [
         ("clear_data", ["pm", "clear", "com.example.app"]),
         ("force_stop", ["am", "force-stop", "com.example.app"]),
-        (
-            "launch",
-            ["monkey", "-p", "com.example.app", "-c", "android.intent.category.LAUNCHER", "1"],
-        ),
     ],
 )
 async def test_package_commands_have_the_expected_shell_words(
@@ -179,6 +176,30 @@ async def test_package_commands_have_the_expected_shell_words(
     sdk, runner = client()
     await PACKAGE_CALLS[operation](sdk, "com.example.app")
     assert runner.argv == [("shell", *tokens)]
+
+
+LAUNCH_WORDS = ["monkey", "-p", "com.example.app", "-c", "android.intent.category.LAUNCHER", "1"]
+GRANT_WORDS = ["pm", "grant", "com.example.app", "android.permission.POST_NOTIFICATIONS"]
+
+
+async def test_launch_grants_notifications_then_starts_the_app() -> None:
+    sdk, runner = client()
+    await sdk.launch(SERIAL, "com.example.app")
+    assert runner.argv == [("shell", *GRANT_WORDS), ("shell", *LAUNCH_WORDS)]
+
+
+async def test_launch_still_starts_an_app_that_cannot_be_granted_notifications() -> None:
+    class RefusingGrant(RecordingRunner):
+        async def run(self, command: AdbCommand) -> bytes:
+            self.commands.append(command)
+            if "grant" in command.args:
+                raise AdbCommandFailed("has not requested permission", {})
+            return b""
+
+    runner = RefusingGrant()
+    sdk = SubprocessAdbClient(runner, apk_root=Path("/srv/builds"))
+    await sdk.launch(SERIAL, "com.example.app")
+    assert runner.argv[-1] == ("shell", *LAUNCH_WORDS)
 
 
 async def test_uninstall_is_host_side() -> None:
@@ -256,7 +277,8 @@ def build_root(tmp_path: Path) -> Path:
 async def test_install_passes_the_resolved_apk_path(build_root: Path) -> None:
     sdk, runner = apk_client(build_root)
     await sdk.install(SERIAL, build_root / "b-1" / "app.apk")
-    assert runner.argv == [("install", "-r", str(build_root / "b-1" / "app.apk"))]
+    # -g grants runtime permissions at install, so no system popup covers the app.
+    assert runner.argv == [("install", "-r", "-g", str(build_root / "b-1" / "app.apk"))]
 
 
 @pytest.mark.parametrize(
@@ -300,6 +322,29 @@ async def test_dump_ui_strips_the_trailing_status_line() -> None:
     xml = (ADB_FIXTURES / "ui_dump.xml").read_text().strip()
     sdk, _ = client(xml + "UI hierchary dumped to: /dev/tty\n")
     assert await sdk.dump_ui(SERIAL) == xml
+
+
+NULL_ROOT = "ERROR: null root node returned by UiTestAutomationBridge.\n"
+
+
+async def test_dump_ui_retries_a_transient_null_root_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(adb_client, "_DUMP_RETRY_SECONDS", 0)
+    xml = (ADB_FIXTURES / "ui_dump.xml").read_text().strip()
+    sdk, runner = client(NULL_ROOT, xml + "UI hierchary dumped to: /dev/tty\n")
+    assert await sdk.dump_ui(SERIAL) == xml
+    assert len(runner.commands) == 2
+
+
+async def test_dump_ui_gives_up_after_three_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(adb_client, "_DUMP_RETRY_SECONDS", 0)
+    sdk, runner = client(NULL_ROOT, NULL_ROOT, NULL_ROOT, NULL_ROOT)
+    with pytest.raises(AdbParseError):
+        await sdk.dump_ui(SERIAL)
+    assert len(runner.commands) == 3
 
 
 async def test_dump_ui_without_hierarchy_raises() -> None:

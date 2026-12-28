@@ -84,12 +84,6 @@ class QuotaExceededError(DeviceFarmError):
     code: ClassVar[str] = "artifact_quota_exceeded"
 
 
-class ScreenshotTooLargeError(DeviceFarmError):
-    """The screenshot is too big to return inline."""
-
-    code: ClassVar[str] = "screenshot_too_large"
-
-
 def invalid_arguments(err: ValidationError) -> InvalidToolArguments:
     """Turn a validation failure of the caller's own input into a typed error, field names only."""
     fields = sorted({".".join(str(part) for part in e["loc"]) for e in err.errors()})

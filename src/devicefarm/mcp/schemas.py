@@ -81,11 +81,15 @@ class InstallResult(_Result):
 
 
 class ScreenshotResult(_Result):
-    """Text half of a screenshot result; the image travels as MCP image content."""
+    """Text half of a screenshot result; a small image travels as MCP image content.
+
+    `inline` is false when the image was too large to return: it is stored under `artifact_id`.
+    """
 
     artifact_id: ArtifactId
     build_id: BuildId
     size_bytes: int
+    inline: bool
 
 
 class LogsResult(_Result):

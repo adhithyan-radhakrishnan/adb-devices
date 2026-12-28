@@ -149,6 +149,20 @@ def test_display_settings(
     assert settings.override_density == override_density
 
 
+def test_display_settings_accepts_crlf_line_endings() -> None:
+    # Synthetic: adb on Windows hosts ends shell output lines with \r\n.
+    settings = parse_display_settings(
+        "Physical size: 1080x2400\r\nOverride size: 720x1600\r\n",
+        "Physical density: 420\r\nOverride density: 280\r\n",
+        1.0,
+    )
+    assert (settings.physical_size.width, settings.physical_size.height) == (1080, 2400)
+    assert settings.override_size is not None
+    assert (settings.override_size.width, settings.override_size.height) == (720, 1600)
+    assert settings.physical_density == 420
+    assert settings.override_density == 280
+
+
 def test_display_settings_rejects_missing_physical_size() -> None:
     with pytest.raises(AdbParseError):
         parse_display_settings("garbage\n", "Physical density: 420\n", 1.0)

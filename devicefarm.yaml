@@ -1,0 +1,14 @@
+# App config for the farm (`repo_config` in farm.toml). Schema: docs/PLAN.md.
+# Set package_id and project_file for your app; the values below are the sample app.
+app:
+  framework: android-native
+  package_id: com.mysewnet.embroidery
+build:
+  # `prebuilt` installs an APK you already built; use `android-native` to build with Gradle in Docker.
+  provider: prebuilt
+  timeout_seconds: 60
+  # Repo-relative path to the APK.
+  project_file: app.apk
+navigation:
+  route_url: "dfsample://route/{route}"
+  paths_dir: .devicefarm/paths

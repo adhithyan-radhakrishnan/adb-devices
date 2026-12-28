@@ -289,15 +289,32 @@ async def test_error_details_do_not_carry_adb_serials(mcp_farm: McpFarm) -> None
     assert PIXEL not in str(error)
 
 
-async def test_an_oversized_screenshot_is_refused_with_advice_and_not_stored(
+async def test_an_oversized_screenshot_is_stored_but_not_returned_inline(
     mcp_farm: McpFarm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(ui, "MAX_INLINE_IMAGE_BYTES", 100)
     session_id = await _session_with_app(mcp_farm)
-    error = await mcp_farm.failed("alice", "ui.screenshot", session_id=session_id)
-    assert error["code"] == "screenshot_too_large"
-    assert "crop_to" in error["message"]
-    assert mcp_farm.artifacts._records == {}  # the fake has no listing
+    result = await mcp_farm.call("alice", "ui.screenshot", session_id=session_id)
+    assert not result.is_error
+    assert image_blocks(result) == []
+    body = json.loads(result.content[-1].text)  # type: ignore[union-attr]
+    assert body["inline"] is False
+    assert await mcp_farm.artifacts.get(body["artifact_id"]) == screen_png()
+
+
+async def test_a_small_screenshot_is_returned_inline(mcp_farm: McpFarm) -> None:
+    session_id = await _session_with_app(mcp_farm)
+    result = await mcp_farm.call("alice", "ui.screenshot", session_id=session_id)
+    assert len(image_blocks(result)) == 1
+    assert json.loads(result.content[-1].text)["inline"] is True  # type: ignore[union-attr]
+
+
+def test_the_inline_limit_keeps_the_encoded_image_under_the_one_mebibyte_client_message_cap() -> (
+    None
+):
+    # The Claude CLI cannot read a JSON message over 1 MiB, and base64 adds a third. A larger
+    # image in a tool result ends the whole agent run, not just the call.
+    assert ui.MAX_INLINE_IMAGE_BYTES * 4 // 3 + 4096 <= 1_048_576
 
 
 async def test_screenshots_are_limited_per_session(
